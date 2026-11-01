@@ -1,4 +1,4 @@
-"""Kassah: a small, live visual dataflow editor.
+"""Kassah: a live, typed visual dataflow editor.
 
 Run with: python -m kassah
 """
@@ -8,24 +8,66 @@ import json
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QAction, QBrush, QColor, QIntValidator, QPainter, QPen, QPainterPath
 from PySide6.QtWidgets import (
     QApplication, QFrame, QFileDialog, QGraphicsEllipseItem, QGraphicsItem,
     QGraphicsPathItem, QGraphicsProxyWidget, QGraphicsRectItem, QGraphicsScene,
     QGraphicsView, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu,
-    QMessageBox, QPushButton, QToolBar, QVBoxLayout, QWidget,
+    QMessageBox, QPushButton, QSlider, QToolBar, QVBoxLayout, QWidget,
 )
 
 PORT_RADIUS = 6
 NODE_WIDTH = 220
-CANVAS = "#18212b"
-NODE = "#293542"
-HEADER = "#34495b"
-TEXT = "#edf3f8"
-MUTED = "#aebdca"
-ACCENT = "#e7b85c"
-INPUT = "#55b9d5"
+
+THEMES = {
+    "dark": {
+        "window": "#1b2530",
+        "toolbar": "#202b36",
+        "sidebar": "#202b36",
+        "canvas": "#18212b",
+        "grid": "#25313d",
+        "node": "#293542",
+        "header": "#34495b",
+        "border": "#607487",
+        "selected": "#a9c5da",
+        "text": "#edf3f8",
+        "muted": "#aebdca",
+        "field": "#111a23",
+        "field_border": "#526779",
+        "field_text": "#edf3f8",
+        "field_output": "#bfe6c9",
+        "wire": "#e7b85c",
+        "preview": "#f4d48b",
+        "input_port": "#55b9d5",
+        "button": "#2b3947",
+        "button_hover": "#35495b",
+        "button_border": "#42586a",
+    },
+    "light": {
+        "window": "#e9eef3",
+        "toolbar": "#f5f7fa",
+        "sidebar": "#e6edf3",
+        "canvas": "#f6f8fa",
+        "grid": "#e0e7ed",
+        "node": "#ffffff",
+        "header": "#dce6ee",
+        "border": "#94a5b4",
+        "selected": "#3f789e",
+        "text": "#1e2c38",
+        "muted": "#526372",
+        "field": "#f4f7fa",
+        "field_border": "#a7b6c3",
+        "field_text": "#1e2c38",
+        "field_output": "#276b45",
+        "wire": "#a76b0b",
+        "preview": "#be871d",
+        "input_port": "#16809b",
+        "button": "#ffffff",
+        "button_hover": "#eaf1f6",
+        "button_border": "#b5c3ce",
+    },
+}
 
 
 class EvaluationError(Exception):
@@ -40,10 +82,14 @@ class Port(QGraphicsEllipseItem):
         self.is_output = is_output
         self.wires: list[WireItem] = []
         self.setPos(node.port_x(is_output), node.port_y(index))
-        self.setBrush(QBrush(QColor(ACCENT if is_output else INPUT)))
         self.setPen(QPen(QColor("#111820"), 1.3))
         self.setZValue(4)
+        self.apply_theme()
         self.setToolTip(("Output: " if is_output else "Input: ") + name)
+
+    def apply_theme(self):
+        palette = self.node.palette()
+        self.setBrush(QBrush(QColor(palette["wire"] if self.is_output else palette["input_port"])))
 
     def scene_center(self) -> QPointF:
         return self.mapToScene(QPointF(0, 0))
@@ -55,10 +101,9 @@ class NodeItem(QGraphicsRectItem):
         values: dict | None = None,
     ):
         specs = {
-            "Integer": ([], ["value"], 94),
+            "Integer": (["value"], ["value"], 96),
             "Add": (["a", "b"], ["result"], 116),
             "Subtract": (["a", "b"], ["result"], 116),
-            "Output": (["value"], [], 116),
         }
         inputs, outputs, height = specs[kind]
         super().__init__(0, 0, NODE_WIDTH, height)
@@ -68,14 +113,12 @@ class NodeItem(QGraphicsRectItem):
         self.inputs = inputs
         self.outputs = outputs
         self.values = dict(values or {})
+        self.values.setdefault("value", 1) if kind == "Integer" else None
         self.input_ports: list[Port] = []
         self.output_ports: list[Port] = []
         self.value_editor: QLineEdit | None = None
-        self.display_editor: QLineEdit | None = None
 
         self.setPos(x, y)
-        self.setBrush(QBrush(QColor(NODE)))
-        self.setPen(QPen(QColor("#607487"), 1.4))
         self.setFlags(
             QGraphicsItem.ItemIsMovable
             | QGraphicsItem.ItemIsSelectable
@@ -92,45 +135,61 @@ class NodeItem(QGraphicsRectItem):
             self.value_editor = QLineEdit(str(self.values.get("value", 1)))
             self.value_editor.setValidator(QIntValidator(-2147483648, 2147483647))
             self.value_editor.setPlaceholderText("Enter an integer")
-            self.value_editor.setToolTip("This value is sent through the output port.")
-            self._embed_editor(self.value_editor, 13, 49, 184, 29)
+            self.value_editor.setToolTip(
+                "Without an incoming wire, this is the value sent out. "
+                "With an incoming wire, the incoming value is displayed and passed through."
+            )
+            self._embed_editor(self.value_editor, 14, 55, NODE_WIDTH - 28, 28)
             self.value_editor.textChanged.connect(self._integer_changed)
-        elif kind == "Output":
-            self.display_editor = QLineEdit("Waiting for input")
-            self.display_editor.setReadOnly(True)
-            self.display_editor.setPlaceholderText("Connected value appears here")
-            self._embed_editor(self.display_editor, 13, 76, 194, 27)
+
+    def palette(self) -> dict:
+        graph = self.scene()
+        return graph.palette if graph is not None else THEMES["dark"]
 
     def _embed_editor(self, editor: QLineEdit, x: int, y: int, width: int, height: int):
         editor.setFixedSize(width, height)
-        editor.setStyleSheet(
-            "QLineEdit { background:#111a23; color:#edf3f8; border:1px solid #526779;"
-            " border-radius:4px; padding:3px 6px; selection-background-color:#426783; }"
-            "QLineEdit:read-only { color:#bfe6c9; }"
-        )
         proxy = QGraphicsProxyWidget(self)
         proxy.setWidget(editor)
         proxy.setPos(x, y)
         proxy.setZValue(5)
 
     def _integer_changed(self, text: str):
+        if self.value_editor is not None and self.value_editor.isReadOnly():
+            return
         self.values["value"] = text
         graph = self.scene()
         if graph is not None and hasattr(graph, "evaluate") and not graph.loading:
             graph.evaluate()
 
-    def set_display(self, text: str):
-        if self.display_editor is not None and self.display_editor.text() != text:
-            self.display_editor.setText(text)
+    def set_integer_display(self, text: str, driven: bool):
+        if self.value_editor is None:
+            return
+        self.value_editor.setReadOnly(driven)
+        if self.value_editor.text() != text:
+            self.value_editor.setText(text)
+
+    def apply_theme(self):
+        palette = self.palette()
+        self.setBrush(QBrush(QColor(palette["node"])))
+        self.setPen(QPen(QColor(palette["border"]), 1.4))
+        if self.value_editor is not None:
+            self.value_editor.setStyleSheet(
+                "QLineEdit { background:" + palette["field"]
+                + "; color:" + palette["field_text"]
+                + "; border:1px solid " + palette["field_border"]
+                + "; border-radius:4px; padding:3px 6px; selection-background-color:#7398b4; }"
+                + "QLineEdit:read-only { color:" + palette["field_output"] + "; }"
+            )
+        for port in self.input_ports + self.output_ports:
+            port.apply_theme()
+        self.update()
 
     def port_x(self, output: bool) -> float:
         return NODE_WIDTH if output else 0
 
     def port_y(self, index: int) -> float:
-        if self.kind == "Output":
-            return 56
         if self.kind == "Integer":
-            return 63
+            return 69
         return 58 + index * 28
 
     def itemChange(self, change, value):
@@ -142,23 +201,21 @@ class NodeItem(QGraphicsRectItem):
         return result
 
     def paint(self, painter: QPainter, option, widget=None):
+        palette = self.palette()
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(QPen(QColor("#8da4b8" if self.isSelected() else "#607487"), 1.5))
-        painter.setBrush(QBrush(QColor(NODE)))
+        painter.setPen(QPen(QColor(palette["selected"] if self.isSelected() else palette["border"]), 1.5))
+        painter.setBrush(QBrush(QColor(palette["node"])))
         painter.drawRoundedRect(self.rect(), 8, 8)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QBrush(QColor(HEADER)))
+        painter.setBrush(QBrush(QColor(palette["header"])))
         painter.drawRoundedRect(QRectF(0, 0, NODE_WIDTH, 35), 8, 8)
         painter.drawRect(QRectF(0, 25, NODE_WIDTH, 10))
-        painter.setPen(QColor(TEXT))
+        painter.setPen(QColor(palette["text"]))
         painter.drawText(QRectF(13, 3, NODE_WIDTH - 26, 29), Qt.AlignVCenter, self.title)
 
-        painter.setPen(QColor(MUTED))
-        if self.kind == "Output":
-            painter.drawText(QPointF(14, 63), "value")
-        elif self.kind == "Integer":
-            painter.drawText(QPointF(13, 43), "integer value")
-            painter.drawText(QRectF(145, 78, 55, 12), Qt.AlignRight, "→ value")
+        painter.setPen(QColor(palette["muted"]))
+        if self.kind == "Integer":
+            painter.drawText(QPointF(14, 49), "value")
         else:
             for index, name in enumerate(self.inputs):
                 painter.drawText(QPointF(14, 63 + index * 28), name)
@@ -172,8 +229,7 @@ class NodeItem(QGraphicsRectItem):
     def contextMenuEvent(self, event):
         menu = QMenu()
         delete_action = menu.addAction("Delete component")
-        chosen = menu.exec(event.screenPos())
-        if chosen == delete_action:
+        if menu.exec(event.screenPos()) == delete_action:
             graph = self.scene()
             if graph is not None and hasattr(graph, "remove_node"):
                 graph.remove_node(self)
@@ -185,12 +241,17 @@ class WireItem(QGraphicsPathItem):
         super().__init__()
         self.source = source
         self.target = target
-        self.setPen(QPen(QColor(ACCENT), 2.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         self.setZValue(-1)
         self.setAcceptedMouseButtons(Qt.RightButton)
         source.wires.append(self)
         target.wires.append(self)
+        self.apply_theme()
         self.update_path()
+
+    def apply_theme(self):
+        graph = self.scene()
+        palette = graph.palette if graph is not None else THEMES["dark"]
+        self.setPen(QPen(QColor(palette["wire"]), 2.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
 
     def update_path(self):
         start = self.source.scene_center()
@@ -219,13 +280,15 @@ class GraphScene(QGraphicsScene):
     def __init__(self):
         super().__init__()
         self.setSceneRect(-2400, -1800, 4800, 3600)
-        self.setBackgroundBrush(QColor(CANVAS))
         self.nodes: dict[str, NodeItem] = {}
         self.wires: list[WireItem] = []
         self.pending: Port | None = None
         self.preview: QGraphicsPathItem | None = None
         self.counter = 0
         self.loading = False
+        self.theme_name = "dark"
+        self.palette = THEMES[self.theme_name]
+        self.setBackgroundBrush(QColor(self.palette["canvas"]))
 
     def drawBackground(self, painter: QPainter, rect: QRectF):
         super().drawBackground(painter, rect)
@@ -241,9 +304,21 @@ class GraphScene(QGraphicsScene):
         while y < rect.bottom():
             lines.append((QPointF(rect.left(), y), QPointF(rect.right(), y)))
             y += grid
-        painter.setPen(QPen(QColor("#25313d"), 1))
+        painter.setPen(QPen(QColor(self.palette["grid"]), 1))
         for a, b in lines:
             painter.drawLine(a, b)
+
+    def set_theme(self, name: str):
+        self.theme_name = name if name in THEMES else "dark"
+        self.palette = THEMES[self.theme_name]
+        self.setBackgroundBrush(QColor(self.palette["canvas"]))
+        for node in self.nodes.values():
+            node.apply_theme()
+        for wire in self.wires:
+            wire.apply_theme()
+        if self.preview is not None:
+            self.preview.setPen(QPen(QColor(self.palette["preview"]), 2, Qt.DashLine, Qt.RoundCap))
+        self.update()
 
     def add_node(self, kind: str, x: float = 80, y: float = 80, values: dict | None = None):
         while True:
@@ -254,9 +329,14 @@ class GraphScene(QGraphicsScene):
         node = NodeItem(node_id, kind, x, y, values)
         self.nodes[node.node_id] = node
         self.addItem(node)
+        node.apply_theme()
         if not self.loading:
             self.evaluate()
         return node
+
+    def _wire_for_input(self, node: NodeItem, input_name: str) -> WireItem | None:
+        port = next(p for p in node.input_ports if p.name == input_name)
+        return next((wire for wire in self.wires if wire.target is port), None)
 
     def _would_create_cycle(self, source: NodeItem, target: NodeItem) -> bool:
         todo = [target]
@@ -279,7 +359,7 @@ class GraphScene(QGraphicsScene):
         if self._would_create_cycle(source.node, target.node):
             return False
 
-        # An input has one driver. Reconnecting it replaces the previous wire.
+        # Each input has one driver. A new connection replaces its old driver.
         for wire in tuple(self.wires):
             if wire.target is target:
                 self.remove_wire(wire, refresh=False)
@@ -287,7 +367,9 @@ class GraphScene(QGraphicsScene):
         wire = WireItem(source, target)
         self.wires.append(wire)
         self.addItem(wire)
-        self.evaluate()
+        wire.apply_theme()
+        if not self.loading:
+            self.evaluate()
         return True
 
     def remove_wire(self, wire: WireItem, refresh: bool = True):
@@ -299,7 +381,7 @@ class GraphScene(QGraphicsScene):
         if wire in wire.target.wires:
             wire.target.wires.remove(wire)
         self.removeItem(wire)
-        if refresh:
+        if refresh and not self.loading:
             self.evaluate()
 
     def remove_node(self, node: NodeItem):
@@ -327,15 +409,18 @@ class GraphScene(QGraphicsScene):
                 self.cancel_connection()
                 self.pending = item
                 self.preview = QGraphicsPathItem()
-                self.preview.setPen(QPen(QColor("#f4d48b"), 2, Qt.DashLine, Qt.RoundCap))
+                self.preview.setPen(QPen(QColor(self.palette["preview"]), 2, Qt.DashLine, Qt.RoundCap))
                 self.preview.setZValue(0)
                 self.addItem(self.preview)
                 self._update_preview(item.scene_center())
             elif self.pending is not None:
                 if not self.connect_ports(self.pending, item):
-                    self.views()[0].window().statusBar().showMessage(
-                        "That connection is not valid (cycles and self-connections are blocked).", 3500
-                    )
+                    if self.views():
+                        window = self.views()[0].window()
+                        if hasattr(window, "statusBar"):
+                            window.statusBar().showMessage(
+                                "That connection is not valid (cycles and self-connections are blocked).", 3500
+                            )
                 self.cancel_connection()
             event.accept()
             return
@@ -363,8 +448,7 @@ class GraphScene(QGraphicsScene):
         self.preview.setPath(path)
 
     def _input_value(self, node: NodeItem, input_name: str, cache: dict) -> int:
-        port = next(p for p in node.input_ports if p.name == input_name)
-        wire = next((w for w in self.wires if w.target is port), None)
+        wire = self._wire_for_input(node, input_name)
         if wire is None:
             raise EvaluationError(f"Input '{input_name}' is not connected.")
         values = self._evaluate_node(wire.source.node, cache)
@@ -375,46 +459,55 @@ class GraphScene(QGraphicsScene):
     def _evaluate_node(self, node: NodeItem, cache: dict) -> dict:
         if node.node_id in cache:
             return cache[node.node_id]
+
         if node.kind == "Integer":
-            text = node.value_editor.text().strip() if node.value_editor else ""
-            if not text or text == "-":
-                raise EvaluationError("Enter a valid integer.")
-            try:
-                result = {"value": int(text)}
-            except ValueError as exc:
-                raise EvaluationError("Enter a valid integer.") from exc
+            incoming = self._wire_for_input(node, "value")
+            if incoming is None:
+                text = str(node.values.get("value", 1)).strip()
+                node.set_integer_display(text, False)
+                if not text or text == "-":
+                    raise EvaluationError("Enter a valid integer.")
+                try:
+                    value = int(text)
+                except ValueError as exc:
+                    raise EvaluationError("Enter a valid integer.") from exc
+            else:
+                value = self._input_value(node, "value", cache)
+                node.set_integer_display(str(value), True)
+            result = {"value": value}
         elif node.kind in ("Add", "Subtract"):
             a = self._input_value(node, "a", cache)
             b = self._input_value(node, "b", cache)
-            result_value = a + b if node.kind == "Add" else a - b
-            result = {"result": result_value}
+            value = a + b if node.kind == "Add" else a - b
+            result = {"result": value}
         else:
             raise EvaluationError(f"No evaluator for {node.kind}.")
+
         cache[node.node_id] = result
         return result
 
     def evaluate(self):
         cache = {}
         for node in self.nodes.values():
-            if node.kind != "Output":
+            if node.kind != "Integer":
                 continue
+            incoming = self._wire_for_input(node, "value")
             try:
-                value = self._input_value(node, "value", cache)
-                node.set_display(str(value))
-            except EvaluationError as exc:
-                message = "Waiting for input" if "not connected" in str(exc) else "Invalid input"
-                node.set_display(message)
+                self._evaluate_node(node, cache)
+            except EvaluationError:
+                if incoming is not None:
+                    node.set_integer_display("Invalid", True)
 
     def serialize(self) -> dict:
         return {
             "format": "kassah-project",
-            "version": 2,
+            "version": 3,
             "nodes": [{
                 "id": node.node_id,
                 "kind": node.kind,
                 "x": node.pos().x(),
                 "y": node.pos().y(),
-                "values": {"value": node.value_editor.text()} if node.value_editor else node.values,
+                "values": {"value": node.values.get("value", 1)} if node.kind == "Integer" else node.values,
             } for node in self.nodes.values()],
             "connections": [{
                 "from": [wire.source.node.node_id, wire.source.name],
@@ -429,11 +522,14 @@ class GraphScene(QGraphicsScene):
         self.nodes.clear()
         self.wires.clear()
         self.counter = 0
-        aliases = {"Constant": "Integer", "Print": "Output"}
+
+        # Older projects used Constant as a source and Print/Output as sinks.
+        # Integer now serves both roles, so those old nodes migrate to Integer.
+        aliases = {"Constant": "Integer", "Print": "Integer", "Output": "Integer"}
         try:
             for entry in data.get("nodes", []):
                 kind = aliases.get(entry["kind"], entry["kind"])
-                if kind not in ("Integer", "Add", "Subtract", "Output"):
+                if kind not in ("Integer", "Add", "Subtract"):
                     continue
                 node = self.add_node(
                     kind, entry.get("x", 80), entry.get("y", 80), entry.get("values", {})
@@ -442,8 +538,7 @@ class GraphScene(QGraphicsScene):
                 node.node_id = entry.get("id", old_id)
                 self.nodes.pop(old_id, None)
                 self.nodes[node.node_id] = node
-                if node.value_editor is not None:
-                    node.value_editor.setText(str(entry.get("values", {}).get("value", 1)))
+
             for connection in data.get("connections", []):
                 source_id, source_name = connection["from"]
                 target_id, target_name = connection["to"]
@@ -458,6 +553,8 @@ class GraphScene(QGraphicsScene):
 
 
 class GraphView(QGraphicsView):
+    zoomChanged = Signal(int)
+
     def __init__(self, scene: GraphScene):
         super().__init__(scene)
         self.setRenderHint(QPainter.Antialiasing)
@@ -465,13 +562,29 @@ class GraphView(QGraphicsView):
         self.setDragMode(QGraphicsView.RubberBandDrag)
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         self.setResizeAnchor(QGraphicsView.AnchorViewCenter)
-        self.setBackgroundBrush(QColor(CANVAS))
+        self.setBackgroundBrush(QColor(scene.palette["canvas"]))
         self.setFrameShape(QFrame.NoFrame)
         self.setMinimumWidth(480)
 
-    def wheelEvent(self, event):
-        factor = 1.15 if event.angleDelta().y() > 0 else 1 / 1.15
+    def set_zoom_percent(self, percent: int):
+        percent = max(30, min(250, int(percent)))
+        current = self.transform().m11() * 100.0
+        if current <= 0:
+            return
+        anchor = self.transformationAnchor()
+        self.setTransformationAnchor(QGraphicsView.AnchorViewCenter)
+        factor = percent / current
         self.scale(factor, factor)
+        self.setTransformationAnchor(anchor)
+        self.zoomChanged.emit(percent)
+
+    def wheelEvent(self, event):
+        current = self.transform().m11() * 100.0
+        factor = 1.12 if event.angleDelta().y() > 0 else 1 / 1.12
+        target = max(30, min(250, round(current * factor)))
+        if abs(target - current) >= 0.5:
+            self.scale(target / current, target / current)
+            self.zoomChanged.emit(target)
 
 
 class MainWindow(QMainWindow):
@@ -494,60 +607,139 @@ class MainWindow(QMainWindow):
         toolbar = QToolBar("Project")
         toolbar.setMovable(False)
         self.addToolBar(toolbar)
+
         save_action = QAction("Save", self)
         save_action.setShortcut("Ctrl+S")
         save_action.triggered.connect(self.save_project)
         toolbar.addAction(save_action)
+
         open_action = QAction("Open", self)
         open_action.setShortcut("Ctrl+O")
         open_action.triggered.connect(self.open_project)
         toolbar.addAction(open_action)
 
+        toolbar.addSeparator()
+        self.theme_action = QAction("Dark mode", self)
+        self.theme_action.setCheckable(True)
+        self.theme_action.setChecked(True)
+        self.theme_action.setToolTip("Switch between light and dark appearance")
+        self.theme_action.toggled.connect(
+            lambda dark: self.apply_theme("dark" if dark else "light")
+        )
+        toolbar.addAction(self.theme_action)
+
+        self._make_zoom_control()
+        self.view.zoomChanged.connect(self._sync_zoom_control)
+        self.apply_theme("dark")
         self.statusBar().showMessage(
-            "Add a component from the left. Connect an output port to an input port. "
-            "Right-click a node to delete it."
+            "Connect an output (right) to an input (left). Integer nodes can be sources, "
+            "pass-through values, and displays. Right-click a node to delete it."
         )
 
     def _make_sidebar(self) -> QWidget:
         panel = QFrame()
         panel.setObjectName("componentSidebar")
         panel.setFixedWidth(236)
-        panel.setStyleSheet(
-            "#componentSidebar { background:#202b36; border-right:1px solid #334453; }"
-            "QLabel { color:#edf3f8; }"
-            "QPushButton { text-align:left; padding:10px 12px; color:#e8f0f6;"
-            " background:#2b3947; border:1px solid #42586a; border-radius:6px; }"
-            "QPushButton:hover { background:#35495b; border-color:#77a4c4; }"
-            "QPushButton:pressed { background:#24313d; }"
-        )
         box = QVBoxLayout(panel)
         box.setContentsMargins(14, 18, 14, 14)
         box.setSpacing(9)
+
         heading = QLabel("COMPONENTS")
         heading.setStyleSheet("font-size:13px; font-weight:700; letter-spacing:1px;")
         box.addWidget(heading)
+
         hint = QLabel("Click a component to add it to the workspace.")
         hint.setWordWrap(True)
-        hint.setStyleSheet("color:#aebdca; font-size:11px;")
+        hint.setObjectName("sidebarHint")
         box.addWidget(hint)
         box.addSpacing(8)
 
         for kind, detail in (
-            ("Integer", "A number you can edit"),
-            ("Add", "Adds two input values"),
+            ("Integer", "Editable value, input display, and pass-through output"),
+            ("Add", "Adds values connected to a and b"),
             ("Subtract", "Subtracts b from a"),
-            ("Output", "Displays the connected result"),
         ):
             button = QPushButton(f"+   {kind}")
             button.setToolTip(detail)
             button.clicked.connect(lambda checked=False, k=kind: self.add_component(k))
             box.addWidget(button)
+
         box.addStretch(1)
-        note = QLabel("WIRING\nDrag from a gold output dot to a blue input dot.")
+        note = QLabel(
+            "WIRING\nConnect gold output ports to blue input ports.\n\n"
+            "INTEGER\nWithout an input, edit its value. With an input, it displays "
+            "and passes through the incoming value."
+        )
         note.setWordWrap(True)
-        note.setStyleSheet("color:#9fb2c2; font-size:11px;")
+        note.setObjectName("sidebarNote")
         box.addWidget(note)
         return panel
+
+    def _make_zoom_control(self):
+        panel = QFrame()
+        panel.setObjectName("zoomPanel")
+        row = QHBoxLayout(panel)
+        row.setContentsMargins(8, 0, 6, 0)
+        row.setSpacing(6)
+
+        label = QLabel("Zoom")
+        row.addWidget(label)
+
+        self.zoom_slider = QSlider(Qt.Horizontal)
+        self.zoom_slider.setRange(30, 250)
+        self.zoom_slider.setValue(100)
+        self.zoom_slider.setFixedWidth(112)
+        self.zoom_slider.setToolTip("Canvas zoom: 30% to 250%")
+        self.zoom_slider.valueChanged.connect(self.view.set_zoom_percent)
+        row.addWidget(self.zoom_slider)
+
+        self.zoom_label = QLabel("100%")
+        self.zoom_label.setMinimumWidth(42)
+        self.zoom_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        row.addWidget(self.zoom_label)
+
+        self.statusBar().addPermanentWidget(panel)
+
+    def _sync_zoom_control(self, percent: int):
+        self.zoom_slider.blockSignals(True)
+        self.zoom_slider.setValue(percent)
+        self.zoom_slider.blockSignals(False)
+        self.zoom_label.setText(f"{percent}%")
+
+    def apply_theme(self, name: str):
+        self.scene.set_theme(name)
+        palette = self.scene.palette
+        self.view.setBackgroundBrush(QColor(palette["canvas"]))
+        self.theme_action.setText("Dark mode" if name == "dark" else "Light mode")
+        self.setStyleSheet(
+            "QMainWindow { background:" + palette["window"] + "; color:" + palette["text"] + "; }"
+            "QToolBar { background:" + palette["toolbar"] + "; border:0; border-bottom:1px solid "
+            + palette["border"] + "; spacing:6px; padding:5px; }"
+            "QToolBar QToolButton { color:" + palette["text"] + "; background:transparent;"
+            " border:1px solid transparent; border-radius:4px; padding:5px 9px; }"
+            "QToolBar QToolButton:hover { background:" + palette["button_hover"] + "; }"
+            "QToolBar QToolButton:checked { background:" + palette["button"] + "; border-color:"
+            + palette["border"] + "; }"
+            "QStatusBar { background:" + palette["toolbar"] + "; color:" + palette["muted"]
+            + "; border-top:1px solid " + palette["border"] + "; }"
+            "#componentSidebar { background:" + palette["sidebar"] + "; border-right:1px solid "
+            + palette["border"] + "; }"
+            "#componentSidebar QLabel { color:" + palette["text"] + "; }"
+            "#componentSidebar QLabel#sidebarHint, #componentSidebar QLabel#sidebarNote { color:"
+            + palette["muted"] + "; font-size:11px; }"
+            "#componentSidebar QPushButton { text-align:left; padding:10px 12px; color:"
+            + palette["text"] + "; background:" + palette["button"] + "; border:1px solid "
+            + palette["button_border"] + "; border-radius:6px; }"
+            "#componentSidebar QPushButton:hover { background:" + palette["button_hover"]
+            + "; border-color:" + palette["selected"] + "; }"
+            "#componentSidebar QPushButton:pressed { background:" + palette["header"] + "; }"
+            "#zoomPanel { background:transparent; }"
+            "#zoomPanel QLabel { color:" + palette["muted"] + "; font-size:11px; }"
+            "QSlider::groove:horizontal { height:4px; background:" + palette["border"]
+            + "; border-radius:2px; }"
+            "QSlider::handle:horizontal { background:" + palette["selected"]
+            + "; width:12px; margin:-5px 0; border-radius:6px; }"
+        )
 
     def add_component(self, kind: str):
         center = self.view.mapToScene(self.view.viewport().rect().center())

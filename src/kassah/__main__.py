@@ -8,13 +8,13 @@ import json
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QAction, QBrush, QColor, QIntValidator, QPainter, QPen, QPainterPath
+from PySide6.QtCore import QMimeData, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QAction, QBrush, QColor, QDrag, QIntValidator, QPainter, QPen, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFrame, QFileDialog, QGraphicsEllipseItem, QGraphicsItem,
     QGraphicsPathItem, QGraphicsProxyWidget, QGraphicsRectItem, QGraphicsScene,
     QGraphicsView, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu,
-    QMessageBox, QPushButton, QSlider, QToolBar, QVBoxLayout, QWidget,
+    QMessageBox, QSlider, QToolBar, QVBoxLayout, QWidget,
 )
 
 PORT_RADIUS = 6
@@ -72,6 +72,113 @@ THEMES = {
 
 class EvaluationError(Exception):
     """A graph value is not available or cannot be evaluated."""
+
+
+def draw_component_symbol(painter: QPainter, kind: str, rect: QRectF, palette: dict):
+    """Draw a compact vector symbol shared by the sidebar tiles and graph nodes."""
+    painter.save()
+    painter.setRenderHint(QPainter.Antialiasing)
+    center = rect.center()
+    symbol_color = QColor(palette["selected"])
+    painter.setPen(QPen(symbol_color, 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    painter.setBrush(Qt.NoBrush)
+
+    if kind == "Integer":
+        frame = QRectF(center.x() - 14, center.y() - 11, 28, 22)
+        painter.setPen(QPen(symbol_color, 1.7))
+        painter.drawRoundedRect(frame, 4, 4)
+        painter.setPen(QColor(palette["text"]))
+        painter.drawText(frame, Qt.AlignCenter, "123")
+    else:
+        radius = 12
+        painter.drawEllipse(center, radius, radius)
+        painter.drawLine(
+            QPointF(center.x() - 6, center.y()),
+            QPointF(center.x() + 6, center.y()),
+        )
+        if kind == "Add":
+            painter.drawLine(
+                QPointF(center.x(), center.y() - 6),
+                QPointF(center.x(), center.y() + 6),
+            )
+    painter.restore()
+
+
+class ComponentTile(QFrame):
+    """A sidebar component card that starts a Qt drag operation."""
+
+    MIME_TYPE = "application/x-kassah-component"
+
+    def __init__(self, kind: str, description: str, palette_provider):
+        super().__init__()
+        self.kind = kind
+        self.description = description
+        self.palette_provider = palette_provider
+        self.press_position = None
+        self.setFixedHeight(72)
+        self.setCursor(Qt.OpenHandCursor)
+        self.setMouseTracking(True)
+        self.setToolTip(description)
+
+    def paintEvent(self, event):
+        palette = self.palette_provider()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        hovered = self.underMouse()
+        fill = palette["button_hover"] if hovered else palette["button"]
+        border = palette["selected"] if hovered else palette["button_border"]
+        painter.setPen(QPen(QColor(border), 1.2))
+        painter.setBrush(QBrush(QColor(fill)))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.7, 0.7, -0.7, -0.7), 8, 8)
+
+        draw_component_symbol(painter, self.kind, QRectF(10, 17, 38, 38), palette)
+        painter.setPen(QColor(palette["text"]))
+        painter.drawText(QRectF(58, 13, self.width() - 68, 24), Qt.AlignVCenter, self.kind)
+        painter.setPen(QColor(palette["muted"]))
+        painter.drawText(
+            QRectF(58, 35, self.width() - 68, 29),
+            Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap,
+            self.description,
+        )
+        painter.end()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.press_position = event.position().toPoint()
+            self.setCursor(Qt.ClosedHandCursor)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if (
+            self.press_position is not None
+            and event.buttons() & Qt.LeftButton
+            and (event.position().toPoint() - self.press_position).manhattanLength()
+            >= QApplication.startDragDistance()
+        ):
+            drag = QDrag(self)
+            mime = QMimeData()
+            mime.setData(self.MIME_TYPE, self.kind.encode("utf-8"))
+            drag.setMimeData(mime)
+
+            preview = QPixmap(self.size())
+            preview.fill(Qt.transparent)
+            self.render(preview)
+            drag.setPixmap(preview)
+            drag.setHotSpot(self.press_position)
+            drag.exec(Qt.CopyAction)
+
+            self.press_position = None
+            self.setCursor(Qt.OpenHandCursor)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self.press_position = None
+        self.setCursor(Qt.OpenHandCursor)
+        super().mouseReleaseEvent(event)
 
 
 class Port(QGraphicsEllipseItem):
@@ -210,8 +317,9 @@ class NodeItem(QGraphicsRectItem):
         painter.setBrush(QBrush(QColor(palette["header"])))
         painter.drawRoundedRect(QRectF(0, 0, NODE_WIDTH, 35), 8, 8)
         painter.drawRect(QRectF(0, 25, NODE_WIDTH, 10))
+        draw_component_symbol(painter, self.kind, QRectF(9, 3, 30, 29), palette)
         painter.setPen(QColor(palette["text"]))
-        painter.drawText(QRectF(13, 3, NODE_WIDTH - 26, 29), Qt.AlignVCenter, self.title)
+        painter.drawText(QRectF(47, 3, NODE_WIDTH - 60, 29), Qt.AlignVCenter, self.title)
 
         painter.setPen(QColor(palette["muted"]))
         if self.kind == "Integer":
@@ -565,6 +673,45 @@ class GraphView(QGraphicsView):
         self.setBackgroundBrush(QColor(scene.palette["canvas"]))
         self.setFrameShape(QFrame.NoFrame)
         self.setMinimumWidth(480)
+        self.setAcceptDrops(True)
+        self.viewport().setAcceptDrops(True)
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasFormat(ComponentTile.MIME_TYPE):
+            event.acceptProposedAction()
+            return
+        super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event):
+        if event.mimeData().hasFormat(ComponentTile.MIME_TYPE):
+            event.acceptProposedAction()
+            return
+        super().dragMoveEvent(event)
+
+    def dropEvent(self, event):
+        mime = event.mimeData()
+        if not mime.hasFormat(ComponentTile.MIME_TYPE):
+            super().dropEvent(event)
+            return
+        try:
+            kind = bytes(mime.data(ComponentTile.MIME_TYPE)).decode("utf-8")
+        except (UnicodeDecodeError, TypeError):
+            event.ignore()
+            return
+        if kind not in ("Integer", "Add", "Subtract"):
+            event.ignore()
+            return
+
+        drop_position = event.position().toPoint()
+        scene_position = self.mapToScene(drop_position)
+        graph = self.scene()
+        graph.add_node(
+            kind,
+            scene_position.x() - NODE_WIDTH / 2,
+            scene_position.y() - 48,
+        )
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
 
     def set_zoom_percent(self, percent: int):
         percent = max(30, min(250, int(percent)))
@@ -632,7 +779,8 @@ class MainWindow(QMainWindow):
         self.view.zoomChanged.connect(self._sync_zoom_control)
         self.apply_theme("dark")
         self.statusBar().showMessage(
-            "Connect an output (right) to an input (left). Integer nodes can be sources, "
+            "Drag components from the sidebar onto the canvas. Connect output ports to input ports. "
+            "Integer nodes can be sources, pass-through values, and displays. "
             "pass-through values, and displays. Right-click a node to delete it."
         )
 
@@ -648,24 +796,25 @@ class MainWindow(QMainWindow):
         heading.setStyleSheet("font-size:13px; font-weight:700; letter-spacing:1px;")
         box.addWidget(heading)
 
-        hint = QLabel("Click a component to add it to the workspace.")
+        hint = QLabel("Drag a component onto the canvas to place it.")
         hint.setWordWrap(True)
         hint.setObjectName("sidebarHint")
         box.addWidget(hint)
         box.addSpacing(8)
 
+        self.component_tiles = []
         for kind, detail in (
-            ("Integer", "Editable value, input display, and pass-through output"),
-            ("Add", "Adds values connected to a and b"),
-            ("Subtract", "Subtracts b from a"),
+            ("Integer", "Value input, display, and pass-through"),
+            ("Add", "Add two connected values"),
+            ("Subtract", "Subtract b from a"),
         ):
-            button = QPushButton(f"+   {kind}")
-            button.setToolTip(detail)
-            button.clicked.connect(lambda checked=False, k=kind: self.add_component(k))
-            box.addWidget(button)
+            tile = ComponentTile(kind, detail, lambda: self.scene.palette)
+            self.component_tiles.append(tile)
+            box.addWidget(tile)
 
         box.addStretch(1)
         note = QLabel(
+            "DRAG & DROP\nDrag a component tile onto the canvas.\n\n"
             "WIRING\nConnect gold output ports to blue input ports.\n\n"
             "INTEGER\nWithout an input, edit its value. With an input, it displays "
             "and passes through the incoming value."
@@ -727,12 +876,6 @@ class MainWindow(QMainWindow):
             "#componentSidebar QLabel { color:" + palette["text"] + "; }"
             "#componentSidebar QLabel#sidebarHint, #componentSidebar QLabel#sidebarNote { color:"
             + palette["muted"] + "; font-size:11px; }"
-            "#componentSidebar QPushButton { text-align:left; padding:10px 12px; color:"
-            + palette["text"] + "; background:" + palette["button"] + "; border:1px solid "
-            + palette["button_border"] + "; border-radius:6px; }"
-            "#componentSidebar QPushButton:hover { background:" + palette["button_hover"]
-            + "; border-color:" + palette["selected"] + "; }"
-            "#componentSidebar QPushButton:pressed { background:" + palette["header"] + "; }"
             "#zoomPanel { background:transparent; }"
             "#zoomPanel QLabel { color:" + palette["muted"] + "; font-size:11px; }"
             "QSlider::groove:horizontal { height:4px; background:" + palette["border"]
@@ -740,12 +883,6 @@ class MainWindow(QMainWindow):
             "QSlider::handle:horizontal { background:" + palette["selected"]
             + "; width:12px; margin:-5px 0; border-radius:6px; }"
         )
-
-    def add_component(self, kind: str):
-        center = self.view.mapToScene(self.view.viewport().rect().center())
-        offset = (self._placement_count % 7) * 24
-        self._placement_count += 1
-        self.scene.add_node(kind, center.x() - NODE_WIDTH / 2 + offset, center.y() - 45 + offset)
 
     def save_project(self):
         path, _ = QFileDialog.getSaveFileName(

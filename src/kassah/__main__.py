@@ -246,8 +246,12 @@ class GraphScene(QGraphicsScene):
             painter.drawLine(a, b)
 
     def add_node(self, kind: str, x: float = 80, y: float = 80, values: dict | None = None):
-        self.counter += 1
-        node = NodeItem(f"n{self.counter}", kind, x, y, values)
+        while True:
+            self.counter += 1
+            node_id = f"n{self.counter}"
+            if node_id not in self.nodes:
+                break
+        node = NodeItem(node_id, kind, x, y, values)
         self.nodes[node.node_id] = node
         self.addItem(node)
         if not self.loading:

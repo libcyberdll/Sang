@@ -6,7 +6,7 @@ Kassah is intended to be a general-purpose graphical programming system, not an 
 
 ## Current status
 
-**Early development.** The desktop editor has a component sidebar and a small live integer dataflow system.
+**Early development.** The desktop editor has a drag-and-drop component palette and a small live integer dataflow system.
 
 Available components:
 
@@ -14,7 +14,7 @@ Available components:
 - **Add** — adds values connected to inputs `a` and `b`.
 - **Subtract** — subtracts input `b` from input `a`.
 
-Click a component in the left sidebar to place it on the graph. Connect a gold output port to a blue input port. Integer values and downstream results update when a source value changes or a connection is made. Right-click a node to delete it; right-click a wire to disconnect it. The toolbar includes a light/dark theme switch, and the bottom-right zoom slider controls canvas magnification. Mouse-wheel zoom is also supported.
+Drag a component tile from the left sidebar onto the canvas to place it at the drop location. Each component has a distinct vector symbol in the palette and in its graph node header. Connect a gold output port to a blue input port. Integer values and downstream results update when a source value changes or a connection is made. Right-click a node to delete it; right-click a wire to disconnect it. The toolbar includes a light/dark theme switch, and the bottom-right zoom slider controls canvas magnification. Mouse-wheel zoom is also supported.
 
 Projects can be saved to and opened from `.kassah` files. Older projects using Constant and Print/Output nodes are migrated to the bidirectional Integer node when opened.
 

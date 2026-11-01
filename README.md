@@ -6,7 +6,18 @@ Kassah is intended to be a general-purpose graphical programming system, not an 
 
 ## Current status
 
-**Early development.** The first milestone is a desktop node-graph editor with editable nodes, connections, and project save/load. Execution/runtime capabilities will be added as a separate layer rather than being tied to the editor.
+**Early development.** The desktop editor now has a component sidebar and a small live dataflow system.
+
+Available components:
+
+- **Integer** — enter an integer in the node's text field and send it through its output.
+- **Add** — adds values connected to inputs `a` and `b`.
+- **Subtract** — subtracts input `b` from input `a`.
+- **Output** — displays the value received by its input.
+
+Click a component in the left sidebar to place it on the graph. Connect a gold output port to a blue input port. Values update when an Integer node changes or a connection is made. Right-click a node to delete it; right-click a wire to disconnect it. Projects can be saved to and opened from `.kassah` files.
+
+The current evaluator supports this integer dataflow only. Networking, filesystem operations, reusable modules, broader runtime primitives, and standalone Windows executable exporting remain future work. The runtime will continue to be developed separately from the visual editor.
 
 ## Development
 
@@ -20,4 +31,4 @@ py -m kassah
 
 ## Direction
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the initial design principles and roadmap.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the design principles and roadmap.

@@ -14,7 +14,15 @@ Available components:
 - **Add** — adds values connected to inputs `a` and `b`.
 - **Subtract** — subtracts input `b` from input `a`.
 
-Drag a component tile from the left sidebar onto the canvas to place it at the drop location. Each component has a distinct vector symbol in the palette and in its graph node header. Connect a gold output port to a blue input port. Integer values and downstream results update when a source value changes or a connection is made. Right-click a node to delete it; right-click a wire to disconnect it. The toolbar includes a light/dark theme switch, and the bottom-right zoom slider controls canvas magnification. Mouse-wheel zoom is also supported.
+Drag a component tile from the left sidebar onto the canvas to place it at the drop location. Each component has a distinct vector symbol in the palette and in its graph node header. Connect a gold output port to a blue input port. Integer values and downstream results update when a source value changes or a connection is made. Right-click a node to delete it; right-click a wire to disconnect it.
+
+The application uses a traditional **File / Edit / View** menu bar:
+
+- **File** — open and save projects, or exit Kassah.
+- **Edit** — select all components or delete selected components.
+- **View** — switch between dark and light appearance, and zoom in, out, or reset zoom. The bottom-right zoom slider and mouse wheel remain available.
+
+Kassah remembers the selected appearance between launches. The preference is stored in `settings.ini` inside the operating system's application-config directory; it is separate from project files.
 
 Projects can be saved to and opened from `.kassah` files. Older projects using Constant and Print/Output nodes are migrated to the bidirectional Integer node when opened.
 

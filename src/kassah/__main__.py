@@ -81,7 +81,7 @@ def draw_component_symbol(painter: QPainter, kind: str, rect: QRectF, palette: d
     center = rect.center()
     symbol_color = QColor(palette["selected"])
     painter.setPen(QPen(symbol_color, 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-    painter.setBrush(Qt.NoBrush)
+    painter.setBrush(QBrush(Qt.NoBrush))
 
     if kind == "Integer":
         frame = QRectF(center.x() - 14, center.y() - 11, 28, 22)

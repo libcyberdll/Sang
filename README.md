@@ -14,7 +14,7 @@ Kassah is intended to be a general-purpose graphical programming system, not an 
 - PySide6
 
 ```powershell
-py -m pip install -r requirements.txt
+py -m pip install -e .
 py -m kassah
 ```
 

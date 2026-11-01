@@ -6,16 +6,17 @@ Kassah is intended to be a general-purpose graphical programming system, not an 
 
 ## Current status
 
-**Early development.** The desktop editor now has a component sidebar and a small live dataflow system.
+**Early development.** The desktop editor has a component sidebar and a small live integer dataflow system.
 
 Available components:
 
-- **Integer** — enter an integer in the node's text field and send it through its output.
+- **Integer** — a bidirectional value/display node. With no incoming wire, its textbox is editable and its value is sent to the output. With an incoming wire, it displays the incoming value and passes it through to the output.
 - **Add** — adds values connected to inputs `a` and `b`.
 - **Subtract** — subtracts input `b` from input `a`.
-- **Output** — displays the value received by its input.
 
-Click a component in the left sidebar to place it on the graph. Connect a gold output port to a blue input port. Values update when an Integer node changes or a connection is made. Right-click a node to delete it; right-click a wire to disconnect it. Projects can be saved to and opened from `.kassah` files.
+Click a component in the left sidebar to place it on the graph. Connect a gold output port to a blue input port. Integer values and downstream results update when a source value changes or a connection is made. Right-click a node to delete it; right-click a wire to disconnect it. The toolbar includes a light/dark theme switch, and the bottom-right zoom slider controls canvas magnification. Mouse-wheel zoom is also supported.
+
+Projects can be saved to and opened from `.kassah` files. Older projects using Constant and Print/Output nodes are migrated to the bidirectional Integer node when opened.
 
 The current evaluator supports this integer dataflow only. Networking, filesystem operations, reusable modules, broader runtime primitives, and standalone Windows executable exporting remain future work. The runtime will continue to be developed separately from the visual editor.
 

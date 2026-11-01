@@ -8,13 +8,13 @@ import json
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QMimeData, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QMimeData, QPointF, QRectF, QSettings, QStandardPaths, Qt, Signal
 from PySide6.QtGui import QAction, QBrush, QColor, QDrag, QIntValidator, QPainter, QPen, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFrame, QFileDialog, QGraphicsEllipseItem, QGraphicsItem,
     QGraphicsPathItem, QGraphicsProxyWidget, QGraphicsRectItem, QGraphicsScene,
     QGraphicsView, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu,
-    QMessageBox, QSlider, QToolBar, QVBoxLayout, QWidget,
+    QMessageBox, QSlider, QVBoxLayout, QWidget,
 )
 
 PORT_RADIUS = 6
@@ -743,6 +743,18 @@ class MainWindow(QMainWindow):
         self.view = GraphView(self.scene)
         self._placement_count = 0
 
+        config_dir = Path(
+            QStandardPaths.writableLocation(QStandardPaths.AppConfigLocation)
+            or (Path.home() / ".config" / "Kassah")
+        )
+        config_dir.mkdir(parents=True, exist_ok=True)
+        self.settings_file = config_dir / "settings.ini"
+        self.settings = QSettings(str(self.settings_file), QSettings.IniFormat)
+        self.settings.setFallbacksEnabled(False)
+        saved_theme = str(self.settings.value("appearance/theme", "dark"))
+        if saved_theme not in THEMES:
+            saved_theme = "dark"
+
         central = QWidget()
         layout = QHBoxLayout(central)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -751,38 +763,91 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.view, 1)
         self.setCentralWidget(central)
 
-        toolbar = QToolBar("Project")
-        toolbar.setMovable(False)
-        self.addToolBar(toolbar)
-
-        save_action = QAction("Save", self)
-        save_action.setShortcut("Ctrl+S")
-        save_action.triggered.connect(self.save_project)
-        toolbar.addAction(save_action)
-
-        open_action = QAction("Open", self)
-        open_action.setShortcut("Ctrl+O")
-        open_action.triggered.connect(self.open_project)
-        toolbar.addAction(open_action)
-
-        toolbar.addSeparator()
-        self.theme_action = QAction("Dark mode", self)
-        self.theme_action.setCheckable(True)
-        self.theme_action.setChecked(True)
-        self.theme_action.setToolTip("Switch between light and dark appearance")
-        self.theme_action.toggled.connect(
-            lambda dark: self.apply_theme("dark" if dark else "light")
-        )
-        toolbar.addAction(self.theme_action)
+        self._create_menus(saved_theme)
 
         self._make_zoom_control()
         self.view.zoomChanged.connect(self._sync_zoom_control)
-        self.apply_theme("dark")
+        self.apply_theme(saved_theme)
         self.statusBar().showMessage(
             "Drag components from the sidebar onto the canvas. Connect output ports to input ports. "
             "Integer nodes can be sources, pass-through values, and displays. "
-            "pass-through values, and displays. Right-click a node to delete it."
+            "Right-click a node to delete it."
         )
+
+
+    def _create_menus(self, saved_theme: str):
+        menu_bar = self.menuBar()
+
+        file_menu = menu_bar.addMenu("&File")
+        open_action = QAction("&Open Project...", self)
+        open_action.setShortcut("Ctrl+O")
+        open_action.triggered.connect(self.open_project)
+        file_menu.addAction(open_action)
+
+        save_action = QAction("&Save Project...", self)
+        save_action.setShortcut("Ctrl+S")
+        save_action.triggered.connect(self.save_project)
+        file_menu.addAction(save_action)
+
+        file_menu.addSeparator()
+        exit_action = QAction("E&xit", self)
+        exit_action.setShortcut("Alt+F4")
+        exit_action.triggered.connect(self.close)
+        file_menu.addAction(exit_action)
+
+        edit_menu = menu_bar.addMenu("&Edit")
+        select_all_action = QAction("Select &All Components", self)
+        select_all_action.setShortcut("Ctrl+A")
+        select_all_action.triggered.connect(self.select_all_components)
+        edit_menu.addAction(select_all_action)
+
+        delete_action = QAction("&Delete Selected Components", self)
+        delete_action.setShortcut("Delete")
+        delete_action.triggered.connect(self.delete_selected_components)
+        edit_menu.addAction(delete_action)
+
+        view_menu = menu_bar.addMenu("&View")
+        self.theme_action = QAction("&Dark Mode", self)
+        self.theme_action.setCheckable(True)
+        self.theme_action.setChecked(saved_theme == "dark")
+        self.theme_action.setToolTip("Remember this appearance for the next launch")
+        self.theme_action.toggled.connect(
+            lambda dark: self.apply_theme("dark" if dark else "light")
+        )
+        view_menu.addAction(self.theme_action)
+
+        view_menu.addSeparator()
+        zoom_menu = view_menu.addMenu("&Zoom")
+        zoom_in_action = QAction("Zoom &In", self)
+        zoom_in_action.setShortcut("Ctrl++")
+        zoom_in_action.triggered.connect(
+            lambda: self.zoom_slider.setValue(self.zoom_slider.value() + 10)
+        )
+        zoom_menu.addAction(zoom_in_action)
+
+        zoom_out_action = QAction("Zoom &Out", self)
+        zoom_out_action.setShortcut("Ctrl+-")
+        zoom_out_action.triggered.connect(
+            lambda: self.zoom_slider.setValue(self.zoom_slider.value() - 10)
+        )
+        zoom_menu.addAction(zoom_out_action)
+
+        reset_zoom_action = QAction("&Reset Zoom", self)
+        reset_zoom_action.setShortcut("Ctrl+0")
+        reset_zoom_action.triggered.connect(lambda: self.zoom_slider.setValue(100))
+        zoom_menu.addAction(reset_zoom_action)
+
+    def select_all_components(self):
+        for node in self.scene.nodes.values():
+            node.setSelected(True)
+
+    def delete_selected_components(self):
+        selected_nodes = [
+            item for item in self.scene.selectedItems()
+            if isinstance(item, NodeItem)
+        ]
+        for node in selected_nodes:
+            self.scene.remove_node(node)
 
     def _make_sidebar(self) -> QWidget:
         panel = QFrame()
@@ -856,19 +921,32 @@ class MainWindow(QMainWindow):
         self.zoom_label.setText(f"{percent}%")
 
     def apply_theme(self, name: str):
+        if name not in THEMES:
+            name = "dark"
         self.scene.set_theme(name)
         palette = self.scene.palette
         self.view.setBackgroundBrush(QColor(palette["canvas"]))
-        self.theme_action.setText("Dark mode" if name == "dark" else "Light mode")
+
+        self.theme_action.blockSignals(True)
+        self.theme_action.setChecked(name == "dark")
+        self.theme_action.setText("&Dark Mode")
+        self.theme_action.blockSignals(False)
+
+        self.settings.setValue("appearance/theme", name)
+        self.settings.sync()
+
         self.setStyleSheet(
             "QMainWindow { background:" + palette["window"] + "; color:" + palette["text"] + "; }"
-            "QToolBar { background:" + palette["toolbar"] + "; border:0; border-bottom:1px solid "
-            + palette["border"] + "; spacing:6px; padding:5px; }"
-            "QToolBar QToolButton { color:" + palette["text"] + "; background:transparent;"
-            " border:1px solid transparent; border-radius:4px; padding:5px 9px; }"
-            "QToolBar QToolButton:hover { background:" + palette["button_hover"] + "; }"
-            "QToolBar QToolButton:checked { background:" + palette["button"] + "; border-color:"
-            + palette["border"] + "; }"
+            "QMenuBar { background:" + palette["toolbar"] + "; color:" + palette["text"]
+            + "; border-bottom:1px solid " + palette["border"] + "; padding:3px; }"
+            "QMenuBar::item { background:transparent; padding:5px 10px; border-radius:4px; }"
+            "QMenuBar::item:selected { background:" + palette["button_hover"] + "; }"
+            "QMenu { background:" + palette["toolbar"] + "; color:" + palette["text"]
+            + "; border:1px solid " + palette["border"] + "; padding:4px; }"
+            "QMenu::item { padding:6px 26px 6px 22px; border-radius:3px; }"
+            "QMenu::item:selected { background:" + palette["button_hover"] + "; }"
+            "QMenu::separator { height:1px; background:" + palette["border"]
+            + "; margin:4px 8px; }"
             "QStatusBar { background:" + palette["toolbar"] + "; color:" + palette["muted"]
             + "; border-top:1px solid " + palette["border"] + "; }"
             "#componentSidebar { background:" + palette["sidebar"] + "; border-right:1px solid "
@@ -911,6 +989,8 @@ class MainWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    app.setOrganizationName("Kassah")
+    app.setApplicationName("Kassah")
     app.setStyle("Fusion")
     window = MainWindow()
     window.show()

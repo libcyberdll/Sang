@@ -1,8 +1,8 @@
-# Kassah architecture
+# Sang architecture
 
 ## Product goal
 
-Kassah is a general-purpose visual programming environment inspired by FlowStone's dataflow model. DSP is one domain among many. The editor should be useful for ordinary software tasks: data transformation, files, networking, automation, UI construction, and eventually standalone executable applications.
+Sang is a general-purpose visual programming environment inspired by FlowStone's dataflow model. DSP is one domain among many. The editor should be useful for ordinary software tasks: data transformation, files, networking, automation, UI construction, and eventually standalone executable applications.
 
 ## Core concepts
 

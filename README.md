@@ -1,8 +1,8 @@
-# Kassah
+# Sang
 
 A FlowStone-inspired visual programming environment for Windows.
 
-Kassah is intended to be a general-purpose graphical programming system, not an audio-only DSP application. Programs are built by connecting nodes (primitives) into dataflow graphs. The long-term goal is to support reusable modules, networking, filesystem operations, process/system integration, user interfaces, and packaging projects as standalone Windows executables.
+Sang is intended to be a general-purpose graphical programming system, not an audio-only DSP application. Programs are built by connecting nodes (primitives) into dataflow graphs. The long-term goal is to support reusable modules, networking, filesystem operations, process/system integration, user interfaces, and packaging projects as standalone Windows executables.
 
 ## Current status
 
@@ -18,13 +18,13 @@ Drag a component tile from the left sidebar onto the canvas to place it at the d
 
 The application uses a traditional **File / Edit / View** menu bar:
 
-- **File** — open and save projects, or exit Kassah.
+- **File** — open and save projects, or exit Sang.
 - **Edit** — select all components or delete selected components.
 - **View** — switch between dark and light appearance, and zoom in, out, or reset zoom. The bottom-right zoom slider and mouse wheel remain available.
 
-Kassah remembers the selected appearance between launches. The preference is stored in `settings.ini` inside the operating system's application-config directory; it is separate from project files.
+Sang remembers the selected appearance between launches. The preference is stored in `settings.ini` inside the operating system's application-config directory; it is separate from project files.
 
-Projects can be saved to and opened from `.kassah` files. Older projects using Constant and Print/Output nodes are migrated to the bidirectional Integer node when opened.
+Projects can be saved to and opened from `.sang` files. Older projects using Constant and Print/Output nodes are migrated to the bidirectional Integer node when opened.
 
 The current evaluator supports this integer dataflow only. Networking, filesystem operations, reusable modules, broader runtime primitives, and standalone Windows executable exporting remain future work. The runtime will continue to be developed separately from the visual editor.
 
@@ -35,7 +35,7 @@ The current evaluator supports this integer dataflow only. Networking, filesyste
 
 ```powershell
 py -m pip install -e .
-py -m kassah
+py -m sang
 ```
 
 ## Direction

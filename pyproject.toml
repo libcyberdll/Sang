@@ -3,14 +3,14 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "kassah"
+name = "sang"
 version = "0.1.0"
 description = "A general-purpose visual programming environment"
 requires-python = ">=3.10"
 dependencies = ["PySide6>=6.6,<7"]
 
 [project.scripts]
-kassah = "kassah.__main__:main"
+sang = "sang.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
